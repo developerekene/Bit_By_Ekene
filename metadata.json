@@ -1,0 +1,6 @@
+{
+  "name": "bit",
+  "description": "Local offline-capable URL media converter for MP3 audio and multi-resolution MP4 video downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

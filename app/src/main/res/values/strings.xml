@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">bit</string>
+    <string name="splash_tagline">Local Media Converter</string>
+    <string name="splash_badge">100% On-Device • MP3 &amp; MP4</string>
+    <string name="nav_convert">Convert</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="paste_link_label">Paste media links</string>
+    <string name="paste_link_hint">Paste one or multiple URLs (one per line)…</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_pick_file">Local Files</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_convert_download">Convert &amp; Download</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_play">Play</string>
+    <string name="action_open">External</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="format_audio_mp3">Audio (MP3)</string>
+    <string name="format_video_mp4">Video (MP4)</string>
+    <string name="notification_channel_name">Media Conversions</string>
+    <string name="notification_channel_desc">Shows live download and conversion progress for MP3 and MP4 files.</string>
+    <string name="widget_description">Quickly paste a link and launch local MP3 or MP4 conversions with bit.</string>
+    <string name="share_overlay_label">Convert with bit</string>
+</resources>
