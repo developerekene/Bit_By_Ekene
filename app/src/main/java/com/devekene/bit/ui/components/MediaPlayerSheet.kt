@@ -2,10 +2,15 @@ package com.devekene.bit.ui.components
 
 import android.net.Uri
 import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,20 +22,43 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.GifBox
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -40,11 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,49 +86,42 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.devekene.bit.data.local.MediaTaskEntity
+import com.devekene.bit.media.BitPlaybackManager
+import com.devekene.bit.media.PlaybackUiState
+import com.devekene.bit.model.AudioEqPreset
 import com.devekene.bit.model.MediaFormatType
-import com.devekene.bit.ui.theme.BitPurple
-import com.devekene.bit.ui.theme.BitPurpleBright
-import com.devekene.bit.ui.theme.BitPurpleContainer
-import com.devekene.bit.ui.theme.BitWhite
-import kotlinx.coroutines.delay
+import com.devekene.bit.model.SleepTimerOption
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.sin
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaPlayerSheet(
-    task: MediaTaskEntity,
+    playbackState: PlaybackUiState,
     onDismiss: () -> Unit,
-    onOpenExternal: () -> Unit,
-    onShare: () -> Unit
+    onOpenExternal: (MediaTaskEntity) -> Unit,
+    onShare: (MediaTaskEntity) -> Unit,
+    onInspectDetails: (MediaTaskEntity) -> Unit = {},
+    onSaveRingtone: ((MediaTaskEntity) -> Unit)? = null,
+    onCaptureSnapshot: ((MediaTaskEntity, Long) -> Unit)? = null,
+    onOpenGifStudio: ((MediaTaskEntity, Long) -> Unit)? = null
 ) {
+    val task = playbackState.currentTask ?: return
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isVideo = task.formatType == MediaFormatType.MP4
+    val exoPlayer = remember(context) { BitPlaybackManager.getOrCreatePlayer(context) }
 
-    val exoPlayer = remember(task.id, task.outputUri) {
-        ExoPlayer.Builder(context).build().apply {
-            task.outputUri?.let { uriStr ->
-                setMediaItem(MediaItem.fromUri(Uri.parse(uriStr)))
-                prepare()
-                playWhenReady = true
-            }
-        }
-    }
-
-    var isPlaying by remember { mutableStateOf(true) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(task.durationMs.coerceAtLeast(1L)) }
-    var speed by remember { mutableFloatStateOf(1f) }
-    val speeds = remember { listOf(1f, 1.25f, 1.5f, 2f) }
+    val speeds = remember { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f) }
+    var showSleepMenu by remember { mutableStateOf(false) }
+    var showQueuePanel by remember { mutableStateOf(false) }
 
     val waveform = remember(task.id) {
         val seed = (task.id.hashCode() and 0xFF) * 0.05
@@ -115,47 +132,23 @@ fun MediaPlayerSheet(
         }
     }
 
-    DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (exoPlayer.duration > 0L) {
-                    durationMs = exoPlayer.duration
-                }
-            }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-        }
-    }
-
-    LaunchedEffect(exoPlayer) {
-        while (true) {
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            if (exoPlayer.duration > 0L) {
-                durationMs = exoPlayer.duration
-            }
-            delay(150L)
-        }
-    }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val trackBgColor = MaterialTheme.colorScheme.primaryContainer
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = BitWhite
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .testTag("media_player_sheet"),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header row
             Row(
@@ -168,7 +161,7 @@ fun MediaPlayerSheet(
                         text = task.id3Title?.takeIf { it.isNotBlank() }
                             ?: "${task.fileName}.${task.formatType.extension}",
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -186,19 +179,59 @@ fun MediaPlayerSheet(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (isVideo && onCaptureSnapshot != null) {
+                        FilledTonalIconButton(
+                            onClick = { onCaptureSnapshot(task, playbackState.positionMs) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("player_snapshot_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = "Capture frame snapshot",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (isVideo && onOpenGifStudio != null) {
+                        FilledTonalIconButton(
+                            onClick = { onOpenGifStudio(task, playbackState.positionMs) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("player_gif_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GifBox,
+                                contentDescription = "Export animated GIF",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (!isVideo && onSaveRingtone != null) {
+                        FilledTonalIconButton(
+                            onClick = { onSaveRingtone(task) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = "Save as Ringtone",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     FilledTonalIconButton(
-                        onClick = onOpenExternal,
+                        onClick = { onInspectDetails(task) },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenInNew,
-                            contentDescription = "Open in external player",
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "Media specifications",
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     FilledTonalIconButton(
-                        onClick = onShare,
+                        onClick = { onShare(task) },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
@@ -217,7 +250,7 @@ fun MediaPlayerSheet(
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.onBackground)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 ) {
                     AndroidView(
                         factory = { ctx ->
@@ -242,9 +275,9 @@ fun MediaPlayerSheet(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp),
+                        .height(128.dp),
                     shape = RoundedCornerShape(20.dp),
-                    color = BitPurpleContainer
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         val artModel: Any? = when {
@@ -263,41 +296,50 @@ fun MediaPlayerSheet(
                             Icon(
                                 imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = null,
-                                tint = BitPurple,
-                                modifier = Modifier.size(56.dp)
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(48.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Interactive Purple Waveform Scrubber
-            val progressFrac = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            // Interactive Waveform Scrubber with A–B Loop Highlight
+            val durationMs = playbackState.durationMs.coerceAtLeast(1L)
+            val positionMs = playbackState.positionMs.coerceIn(0L, durationMs)
+            val progressFrac = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            val aFrac = playbackState.loopPointA?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
+            val bFrac = playbackState.loopPointB?.let { (it.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(50.dp)
                         .pointerInput(durationMs) {
                             detectTapGestures { offset ->
                                 val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val target = (frac * durationMs).toLong()
-                                exoPlayer.seekTo(target)
-                                positionMs = target
+                                BitPlaybackManager.seekTo((frac * durationMs).toLong())
                             }
                         }
                         .pointerInput(durationMs) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
                                 val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val target = (frac * durationMs).toLong()
-                                exoPlayer.seekTo(target)
-                                positionMs = target
+                                BitPlaybackManager.seekTo((frac * durationMs).toLong())
                             }
                         }
                         .testTag("waveform_scrubber")
                 ) {
+                    if (aFrac != null && bFrac != null && bFrac > aFrac) {
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = 0.14f),
+                            topLeft = Offset(aFrac * size.width, 0f),
+                            size = Size((bFrac - aFrac) * size.width, size.height),
+                            cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                        )
+                    }
+
                     val count = waveform.size
                     val slot = size.width / count
                     val barW = (slot * 0.54f).coerceAtLeast(3.dp.toPx())
@@ -309,17 +351,35 @@ fun MediaPlayerSheet(
                         val x = idx * slot + (slot - barW) / 2f
                         val y = (size.height - barH) / 2f
                         drawRoundRect(
-                            color = if (played) BitPurple else BitPurpleContainer,
+                            color = if (played) primaryColor else trackBgColor,
                             topLeft = Offset(x, y),
                             size = Size(barW, barH),
                             cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                         )
                     }
 
-                    // Crisp playhead marker
+                    aFrac?.let {
+                        val ax = (it * size.width).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
+                        drawLine(
+                            color = secondaryColor,
+                            start = Offset(ax, 0f),
+                            end = Offset(ax, size.height),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+                    bFrac?.let {
+                        val bx = (it * size.width).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
+                        drawLine(
+                            color = secondaryColor,
+                            start = Offset(bx, 0f),
+                            end = Offset(bx, size.height),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+
                     val headX = (progressFrac * size.width).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
                     drawLine(
-                        color = BitPurpleBright,
+                        color = primaryColor,
                         start = Offset(headX, 2.dp.toPx()),
                         end = Offset(headX, size.height - 2.dp.toPx()),
                         strokeWidth = 2.5.dp.toPx()
@@ -335,6 +395,14 @@ fun MediaPlayerSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    if (playbackState.loopPointA != null || playbackState.loopPointB != null) {
+                        Text(
+                            text = "Loop ${playbackState.loopPointA?.let { formatMillis(it) } ?: "—"} → ${playbackState.loopPointB?.let { formatMillis(it) } ?: "…"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Text(
                         text = formatMillis(durationMs),
                         style = MaterialTheme.typography.labelMedium,
@@ -343,33 +411,43 @@ fun MediaPlayerSheet(
                 }
             }
 
-            // Transport Controls
+            // Transport Controls (Shuffle, Prev, -10s, Play/Pause, +10s, Next, Repeat)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TextButton(
-                    onClick = {
-                        val nextIdx = (speeds.indexOf(speed) + 1) % speeds.size
-                        speed = speeds[nextIdx]
-                        exoPlayer.setPlaybackSpeed(speed)
-                    },
+                IconButton(
+                    onClick = { BitPlaybackManager.toggleShuffle() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("player_shuffle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle",
+                        tint = if (playbackState.shuffleEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
+                IconButton(
+                    onClick = { BitPlaybackManager.skipPrevious() },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Text(
-                        text = "${speed}x",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous track",
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
                 FilledTonalIconButton(
-                    onClick = {
-                        val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                        exoPlayer.seekTo(target)
-                    },
-                    modifier = Modifier.size(50.dp)
+                    onClick = { BitPlaybackManager.skipBy(-10_000L) },
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Replay10,
@@ -378,38 +456,26 @@ fun MediaPlayerSheet(
                 }
 
                 FilledIconButton(
-                    onClick = {
-                        if (exoPlayer.isPlaying) {
-                            exoPlayer.pause()
-                        } else {
-                            if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                                exoPlayer.seekTo(0L)
-                            }
-                            exoPlayer.play()
-                        }
-                    },
+                    onClick = { BitPlaybackManager.togglePlayPause() },
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(62.dp)
                         .testTag("player_play_pause_button"),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = BitPurple,
-                        contentColor = BitWhite
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                         modifier = Modifier.size(32.dp)
                     )
                 }
 
                 FilledTonalIconButton(
-                    onClick = {
-                        val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs)
-                        exoPlayer.seekTo(target)
-                    },
-                    modifier = Modifier.size(50.dp)
+                    onClick = { BitPlaybackManager.skipBy(10_000L) },
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Forward10,
@@ -417,10 +483,279 @@ fun MediaPlayerSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.size(48.dp))
+                IconButton(
+                    onClick = { BitPlaybackManager.skipNext() },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Next track",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = { BitPlaybackManager.cycleRepeatMode() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("player_repeat_button")
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.repeatMode == Player.REPEAT_MODE_ONE) {
+                            Icons.Rounded.RepeatOne
+                        } else {
+                            Icons.Rounded.Repeat
+                        },
+                        contentDescription = "Repeat mode",
+                        tint = if (playbackState.repeatMode != Player.REPEAT_MODE_OFF) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // Utility strip: A–B Loop, Sleep Timer, Speed, Queue, External
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = playbackState.loopPointA != null,
+                    onClick = { BitPlaybackManager.toggleAbLoopPoint() },
+                    label = {
+                        Text(
+                            when {
+                                playbackState.loopPointA == null -> "A–B Loop"
+                                playbackState.loopPointB == null -> "Set B"
+                                else -> "Clear A–B"
+                            }
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("player_ab_loop_chip"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                )
+
+                Box {
+                    val sleepLabel = when {
+                        playbackState.sleepTimer == SleepTimerOption.OFF -> "Sleep"
+                        playbackState.sleepTimer == SleepTimerOption.END_OF_TRACK -> "End of Track"
+                        else -> {
+                            val mins = ((playbackState.sleepRemainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+                            "Sleep ${mins}m"
+                        }
+                    }
+                    FilterChip(
+                        selected = playbackState.sleepTimer != SleepTimerOption.OFF,
+                        onClick = { showSleepMenu = true },
+                        label = { Text(sleepLabel) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("player_sleep_timer_chip"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    )
+                    DropdownMenu(
+                        expanded = showSleepMenu,
+                        onDismissRequest = { showSleepMenu = false }
+                    ) {
+                        SleepTimerOption.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        fontWeight = if (playbackState.sleepTimer == option) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (playbackState.sleepTimer == option) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    BitPlaybackManager.setSleepTimer(option)
+                                    showSleepMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                FilterChip(
+                    selected = playbackState.speed != 1f,
+                    onClick = {
+                        val nextIdx = (speeds.indexOf(playbackState.speed) + 1) % speeds.size
+                        BitPlaybackManager.setPlaybackSpeed(speeds[nextIdx])
+                    },
+                    label = { Text("${playbackState.speed}x") },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("player_speed_button")
+                )
+
+                FilterChip(
+                    selected = showQueuePanel,
+                    onClick = { showQueuePanel = !showQueuePanel },
+                    label = { Text("Up Next (${playbackState.queue.size})") },
+                    leadingIcon = {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("player_up_next_chip")
+                )
+
+                TextButton(
+                    onClick = { onOpenExternal(task) },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text("External")
+                }
+            }
+
+            // Live Audio EQ Presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = "Audio Equalizer",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                AudioEqPreset.entries.forEach { preset ->
+                    FilterChip(
+                        selected = playbackState.eqPreset == preset,
+                        onClick = { BitPlaybackManager.applyEqPreset(preset) },
+                        label = { Text(preset.label) },
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("player_eq_${preset.name.lowercase()}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                }
+            }
+
+            // Expandable Up-Next Queue Panel
+            AnimatedVisibility(visible = showQueuePanel) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("player_queue_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Up Next Queue (${playbackState.queue.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        playbackState.queue.forEachIndexed { idx, item ->
+                            val isCurrent = idx == playbackState.currentIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface
+                                    )
+                                    .clickable { BitPlaybackManager.jumpToQueueIndex(idx) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.id3Title?.takeIf { it.isNotBlank() } ?: item.fileName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.formatType.shortLabel} • ${item.qualityLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row {
+                                    if (idx > 0) {
+                                        IconButton(
+                                            onClick = { BitPlaybackManager.moveQueueItem(idx, idx - 1) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowUpward,
+                                                contentDescription = "Move up",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    if (idx < playbackState.queue.lastIndex) {
+                                        IconButton(
+                                            onClick = { BitPlaybackManager.moveQueueItem(idx, idx + 1) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowDownward,
+                                                contentDescription = "Move down",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    if (playbackState.queue.size > 1) {
+                                        IconButton(
+                                            onClick = { BitPlaybackManager.removeQueueItem(idx) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove from queue",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (idx < playbackState.queue.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }

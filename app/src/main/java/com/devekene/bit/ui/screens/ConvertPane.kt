@@ -42,9 +42,14 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,18 +87,18 @@ import com.devekene.bit.R
 import com.devekene.bit.data.local.MediaTaskEntity
 import com.devekene.bit.data.preferences.BitUserPreferences
 import com.devekene.bit.model.AudioQuality
+import com.devekene.bit.model.ConversionPreset
 import com.devekene.bit.model.MediaFormatType
 import com.devekene.bit.model.Mp3TagConfig
+import com.devekene.bit.model.UrlInspectionResult
 import com.devekene.bit.model.VideoResolution
 import com.devekene.bit.ui.ConvertComposerState
 import com.devekene.bit.ui.components.ActiveTaskProgressCard
 import com.devekene.bit.ui.components.MediaPreviewCard
 import com.devekene.bit.ui.components.Mp3StudioCard
+import com.devekene.bit.ui.components.PresetsRowCard
 import com.devekene.bit.ui.components.QueueHeaderControls
 import com.devekene.bit.ui.components.TrimStudioCard
-import com.devekene.bit.ui.theme.BitPurple
-import com.devekene.bit.ui.theme.BitPurpleContainer
-import com.devekene.bit.ui.theme.BitWhite
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,6 +107,11 @@ fun ConvertPane(
     preferences: BitUserPreferences,
     activeTasks: List<MediaTaskEntity>,
     showHeader: Boolean,
+    onOpenSettings: () -> Unit,
+    onApplyPreset: (ConversionPreset) -> Unit,
+    onSaveCurrentAsPreset: (String) -> Unit,
+    onDeleteCustomPreset: (String) -> Unit,
+    onPlayDuplicate: (MediaTaskEntity) -> Unit,
     onUrlChanged: (String) -> Unit,
     onFileNameChanged: (String) -> Unit,
     onPasteClick: () -> Unit,
@@ -118,6 +128,7 @@ fun ConvertPane(
     onAddCustomFolder: (String) -> Unit,
     onToggleBatteryFriendly: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleWifiOnly: (Boolean) -> Unit,
     onConvertClick: () -> Unit,
     onPauseTask: (String) -> Unit,
     onResumeTask: (String) -> Unit,
@@ -127,6 +138,10 @@ fun ConvertPane(
     onMoveTaskDown: (MediaTaskEntity) -> Unit,
     onCancelTask: (String) -> Unit,
     onDismissMessage: () -> Unit,
+    clipboardSuggestion: UrlInspectionResult? = null,
+    onAcceptClipboardBanner: () -> Unit = {},
+    onDismissClipboardBanner: () -> Unit = {},
+    onOpenVoiceRecorder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -137,7 +152,7 @@ fun ConvertPane(
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },
-            containerColor = BitWhite,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("New Local Subfolder") },
             text = {
                 OutlinedTextField(
@@ -185,7 +200,76 @@ fun ConvertPane(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (showHeader) {
-                BitCompactHeader()
+                BitCompactHeader(onOpenSettings = onOpenSettings)
+            }
+
+            // Smart Clipboard Banner (opt-in, shows on app focus when a media URL is copied)
+            AnimatedVisibility(
+                visible = clipboardSuggestion != null,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(180))
+            ) {
+                clipboardSuggestion?.let { suggestion ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("smart_clipboard_banner"),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Link detected in clipboard",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = suggestion.suggestedTitle.ifBlank { suggestion.normalizedUrl },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = onAcceptClipboardBanner,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("accept_clipboard_banner")
+                            ) {
+                                Text("Paste", fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(
+                                onClick = onDismissClipboardBanner,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dismiss_clipboard_banner")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss clipboard suggestion",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 1. Single / Batch URL & Local Files Card
@@ -258,8 +342,8 @@ fun ConvertPane(
                         textStyle = MaterialTheme.typography.bodyMedium,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = BitWhite,
-                            unfocusedContainerColor = BitWhite,
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outline
                         ),
@@ -283,7 +367,7 @@ fun ConvertPane(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
                             onClick = onPasteClick,
@@ -292,14 +376,14 @@ fun ConvertPane(
                                 .heightIn(min = 48.dp)
                                 .testTag("paste_button"),
                             shape = MaterialTheme.shapes.small,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentPaste,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = stringResource(R.string.action_paste),
                                 maxLines = 1,
@@ -314,19 +398,102 @@ fun ConvertPane(
                                 .heightIn(min = 48.dp)
                                 .testTag("pick_local_file_button"),
                             shape = MaterialTheme.shapes.small,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.FolderOpen,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = stringResource(R.string.action_pick_file),
+                                text = "Files",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+
+                        FilledTonalButton(
+                            onClick = onOpenVoiceRecorder,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("open_recorder_button"),
+                            shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(R.string.action_record),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Duplicate Link Guard Banner
+                    AnimatedVisibility(visible = composer.duplicateMatches.isNotEmpty()) {
+                        val firstDup = composer.duplicateMatches.firstOrNull()
+                        if (firstDup != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("duplicate_warning_card"),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Already saved locally",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "${firstDup.fileName}.${firstDup.formatType.extension} (${firstDup.qualityLabel})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { onPlayDuplicate(firstDup) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Text("Play")
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -368,8 +535,8 @@ fun ConvertPane(
                             singleLine = true,
                             shape = MaterialTheme.shapes.medium,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = BitWhite,
-                                unfocusedContainerColor = BitWhite,
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                             )
@@ -378,7 +545,16 @@ fun ConvertPane(
                 }
             }
 
-            // 2. Output Extension Selector (MP3 vs MP4)
+            // 2. One-Tap Conversion Presets
+            PresetsRowCard(
+                presets = preferences.allPresets,
+                activePresetId = composer.activePresetId,
+                onApplyPreset = onApplyPreset,
+                onSaveCurrentAsPreset = onSaveCurrentAsPreset,
+                onDeleteCustomPreset = onDeleteCustomPreset
+            )
+
+            // 3. Output Extension Selector (MP3 vs MP4)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Output format",
@@ -412,7 +588,7 @@ fun ConvertPane(
                 }
             }
 
-            // 3. Resolution / Bitrate Options with live estimated sizes
+            // 4. Resolution / Bitrate Options with live estimated sizes
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -508,7 +684,7 @@ fun ConvertPane(
                 }
             }
 
-            // 4. Destination Folder Organizer
+            // 5. Destination Folder Organizer
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -538,7 +714,7 @@ fun ConvertPane(
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = BitWhite
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                         )
                     )
                     preferences.savedFolders.forEach { folder ->
@@ -549,7 +725,7 @@ fun ConvertPane(
                             shape = CircleShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = BitWhite
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             )
                         )
                     }
@@ -570,7 +746,7 @@ fun ConvertPane(
                 }
             }
 
-            // 5. Clip Trimmer Studio (for single item)
+            // 6. Clip Trimmer Studio (for single item)
             AnimatedVisibility(visible = !composer.isBatchMode) {
                 TrimStudioCard(
                     durationMs = composer.preview?.durationMs ?: 0L,
@@ -580,7 +756,7 @@ fun ConvertPane(
                 )
             }
 
-            // 6. MP3 Tag Editor & Audio Polish Studio (when MP3 is selected)
+            // 7. MP3 Tag Editor & Audio Polish Studio (when MP3 is selected)
             AnimatedVisibility(visible = composer.selectedFormat == MediaFormatType.MP3) {
                 Mp3StudioCard(
                     config = composer.mp3TagConfig,
@@ -623,7 +799,7 @@ fun ConvertPane(
                 }
             }
 
-            // 7. Primary Convert CTA
+            // 8. Primary Convert CTA
             val profileTag = if (composer.selectedFormat == MediaFormatType.MP4) {
                 "MP4 • ${composer.selectedResolution.shortLabel}"
             } else {
@@ -633,6 +809,36 @@ fun ConvertPane(
                 "Queue ${composer.validBatchCount} Items ($profileTag)"
             } else {
                 "${stringResource(R.string.action_convert_download)} ($profileTag)"
+            }
+
+            if (preferences.chargingOnlyMode || preferences.scheduledQuietWindow) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        val modeLabel = buildList {
+                            if (preferences.chargingOnlyMode) add("Charging-Only")
+                            if (preferences.scheduledQuietWindow) add("Quiet Window")
+                        }.joinToString(" + ")
+                        Text(
+                            text = "Scheduled Queue Active ($modeLabel) — jobs defer automatically unless run now",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
             }
 
             Button(
@@ -663,7 +869,7 @@ fun ConvertPane(
                 )
             }
 
-            // 8. Active Background Queue with Pause/Resume, Battery Saver, Reorder
+            // 9. Active Background Queue with Pause/Resume, Battery Saver, Wi-Fi Only, Reorder
             AnimatedVisibility(visible = activeTasks.isNotEmpty()) {
                 val queuedReorderable = activeTasks.filterNot { it.statusEnum.isRunning }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -671,8 +877,10 @@ fun ConvertPane(
                         activeTasks = activeTasks,
                         batteryFriendlyMode = preferences.batteryFriendlyMode,
                         hapticFeedbackEnabled = preferences.hapticFeedbackEnabled,
+                        wifiOnlyMode = preferences.wifiOnlyMode,
                         onToggleBatteryFriendly = onToggleBatteryFriendly,
                         onToggleHaptics = onToggleHaptics,
+                        onToggleWifiOnly = onToggleWifiOnly,
                         onPauseAll = onPauseAll,
                         onResumeAll = onResumeAll
                     )
@@ -699,7 +907,7 @@ fun ConvertPane(
 }
 
 @Composable
-private fun BitCompactHeader() {
+private fun BitCompactHeader(onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -712,13 +920,13 @@ private fun BitCompactHeader() {
             Surface(
                 modifier = Modifier.size(42.dp),
                 shape = RoundedCornerShape(13.dp),
-                color = BitPurple
+                color = MaterialTheme.colorScheme.primary
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "b",
                         style = MaterialTheme.typography.titleLarge,
-                        color = BitWhite,
+                        color = MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -737,25 +945,43 @@ private fun BitCompactHeader() {
             }
         }
 
-        Surface(
-            shape = CircleShape,
-            color = BitPurpleContainer
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(BitPurple)
-                )
-                Text(
-                    text = "On-Device",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    Text(
+                        text = "Offline",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.action_settings),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -806,13 +1032,17 @@ private fun FormatOptionCard(
             Surface(
                 modifier = Modifier.size(40.dp),
                 shape = RoundedCornerShape(12.dp),
-                color = if (selected) BitWhite.copy(alpha = 0.18f) else BitPurpleContainer
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (selected) BitWhite else BitPurple,
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -851,7 +1081,7 @@ private fun QualityChipCard(
             .clip(MaterialTheme.shapes.small)
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.small,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else BitWhite,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant

@@ -35,6 +35,7 @@ class BitQuickWidgetProvider : AppWidgetProvider() {
             if (ids.isNotEmpty()) {
                 updateWidgetsAsync(context, manager, ids)
             }
+            BitRecentWidgetProvider.updateAllWidgets(context)
         }
 
         private fun updateWidgetsAsync(

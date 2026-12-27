@@ -63,9 +63,10 @@ import com.devekene.bit.model.ConversionStatus
 import com.devekene.bit.model.MediaFormatType
 import com.devekene.bit.model.VideoResolution
 import com.devekene.bit.service.MediaConversionService
-import com.devekene.bit.ui.theme.BitPurple
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.devekene.bit.data.preferences.BitUserPreferences
 import com.devekene.bit.ui.theme.BitTheme
-import com.devekene.bit.ui.theme.BitWhite
+import com.devekene.bit.util.FilenameTemplateFormatter
 import com.devekene.bit.util.HapticUtils
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -84,8 +85,14 @@ class ShareConvertActivity : ComponentActivity() {
         val extracted = urlRegex.findAll(sharedText).map { it.value }.joinToString("\n").ifBlank { sharedText.trim() }
         val inspection = UrlParser.inspect(extracted, this)
 
+        val prefsFlow = BitPreferences.getInstance(applicationContext).preferencesFlow
+
         setContent {
-            BitTheme {
+            val userPrefs by prefsFlow.collectAsStateWithLifecycle(initialValue = BitUserPreferences())
+            BitTheme(
+                themeMode = userPrefs.themeMode,
+                accentPalette = userPrefs.accentPalette
+            ) {
                 ShareOverlaySheet(
                     rawLink = extracted,
                     suggestedTitle = inspection.suggestedTitle.ifBlank { "bit_media" },
@@ -127,10 +134,18 @@ class ShareConvertActivity : ComponentActivity() {
             val now = System.currentTimeMillis()
 
             val tasks = validItems.mapIndexed { idx, item ->
+                val formattedName = FilenameTemplateFormatter.format(
+                    template = prefs.filenameTemplate,
+                    title = item.suggestedTitle,
+                    artist = "",
+                    quality = qualityLabel,
+                    format = format,
+                    folder = prefs.selectedSubfolder
+                )
                 MediaTaskEntity(
                     id = UUID.randomUUID().toString(),
                     sourceUrl = item.normalizedUrl,
-                    fileName = UrlParser.sanitizeFileBaseName(item.suggestedTitle),
+                    fileName = formattedName,
                     format = format.name,
                     qualityLabel = qualityLabel,
                     targetHeight = resolution.heightPx,
@@ -192,7 +207,7 @@ private fun ShareOverlaySheet(
                     onClick = {}
                 ),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = BitWhite,
+            color = MaterialTheme.colorScheme.surface,
             shadowElevation = 16.dp
         ) {
             Column(
@@ -223,13 +238,13 @@ private fun ShareOverlaySheet(
                         Surface(
                             modifier = Modifier.size(34.dp),
                             shape = RoundedCornerShape(10.dp),
-                            color = BitPurple
+                            color = MaterialTheme.colorScheme.primary
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "b",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = BitWhite,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -290,9 +305,9 @@ private fun ShareOverlaySheet(
                         },
                         modifier = Modifier.weight(1f),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BitPurple,
-                            selectedLabelColor = BitWhite,
-                            selectedLeadingIconColor = BitWhite
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                         )
                     )
                     FilterChip(
@@ -304,9 +319,9 @@ private fun ShareOverlaySheet(
                         },
                         modifier = Modifier.weight(1f),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BitPurple,
-                            selectedLabelColor = BitWhite,
-                            selectedLeadingIconColor = BitWhite
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                         )
                     )
                 }

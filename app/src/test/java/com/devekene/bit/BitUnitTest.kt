@@ -1,12 +1,25 @@
 package com.devekene.bit
 
+import com.devekene.bit.data.backup.BitBackupPayload
+import com.devekene.bit.data.backup.LocalBackupManager
+import com.devekene.bit.data.local.PlaylistEntity
+import com.devekene.bit.data.local.PlaylistTrackEntity
 import com.devekene.bit.data.preferences.BitPreferences
 import com.devekene.bit.media.Id3TagWriter
 import com.devekene.bit.media.UrlParser
+import com.devekene.bit.model.AppAccentPalette
+import com.devekene.bit.model.AppThemeMode
+import com.devekene.bit.model.AudioEqPreset
+import com.devekene.bit.model.AudioMergeTransition
 import com.devekene.bit.model.AudioQuality
+import com.devekene.bit.model.ConversionPreset
 import com.devekene.bit.model.MediaFormatType
+import com.devekene.bit.model.SleepTimerOption
 import com.devekene.bit.model.StorageStats
 import com.devekene.bit.model.VideoResolution
+import com.devekene.bit.service.QueueScheduler
+import com.devekene.bit.util.FilenameTemplateFormatter
+import com.devekene.bit.util.NetworkUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,10 +120,99 @@ class BitUnitTest {
             mp3Bytes = 250L,
             mp4Bytes = 750L,
             mp3Count = 2,
-            mp4Count = 3
+            mp4Count = 3,
+            privateCount = 1,
+            tempCacheBytes = 4096L,
+            failedCount = 2
         )
         assertEquals(5, stats.totalCount)
         assertEquals(0.25f, stats.mp3Fraction, 0.001f)
         assertEquals(0.75f, stats.mp4Fraction, 0.001f)
+        assertEquals(1, stats.privateCount)
+        assertEquals(2, stats.failedCount)
+    }
+
+    @Test
+    fun `built in conversion presets eq theme and network utils work cleanly`() {
+        assertTrue(ConversionPreset.BUILT_IN.size >= 5)
+        val podcast = ConversionPreset.BUILT_IN.first { it.id == "preset_podcast_voice" }
+        assertEquals(MediaFormatType.MP3, podcast.formatType)
+        assertEquals(AudioEqPreset.VOICE_CLARITY, podcast.audioEqPreset)
+        assertTrue(podcast.normalizeAudio)
+
+        assertEquals(AppThemeMode.AMOLED, AppThemeMode.fromString("amoled"))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromString("unknown"))
+        assertEquals(AudioEqPreset.BASS_BOOST, AudioEqPreset.fromString("BASS_BOOST"))
+        assertEquals(AppAccentPalette.EMERALD, AppAccentPalette.fromString("emerald"))
+        assertEquals(AppAccentPalette.PURPLE, AppAccentPalette.fromString("invalid"))
+        assertEquals(30, SleepTimerOption.MIN_30.minutes)
+        assertEquals(1_500, AudioMergeTransition.CROSSFADE_1_5S.durationMs)
+
+        assertTrue(NetworkUtils.isRemoteUrl("https://cdn.example.com/video.mp4"))
+        assertFalse(NetworkUtils.isRemoteUrl("content://media/external/video/12"))
+    }
+
+    @Test
+    fun `filename template formatter renders tokens and cleans empty optional separators`() {
+        val withArtist = FilenameTemplateFormatter.format(
+            template = "{artist} - {title} [{quality}]",
+            title = "Midnight Echo",
+            artist = "Bit Studio",
+            quality = "320 kbps",
+            format = MediaFormatType.MP3,
+            folder = "Music",
+            timestampMs = 1_700_000_000_000L
+        )
+        assertTrue(withArtist.contains("Bit_Studio"))
+        assertTrue(withArtist.contains("Midnight_Echo"))
+        assertTrue(withArtist.contains("320kbps"))
+
+        val withoutArtist = FilenameTemplateFormatter.format(
+            template = "{artist} - {title}",
+            title = "Voice Note",
+            artist = "",
+            quality = "192 kbps",
+            format = MediaFormatType.MP3
+        )
+        assertEquals("Voice_Note", withoutArtist)
+    }
+
+    @Test
+    fun `local backup manager round trips json payload faithfully`() {
+        val original = BitBackupPayload(
+            themeMode = AppThemeMode.AMOLED.name,
+            accentPalette = AppAccentPalette.CRIMSON.name,
+            filenameTemplate = "{title} ({quality})",
+            chargingOnlyMode = true,
+            scheduledQuietWindow = true,
+            quietStartHour = 22,
+            smartClipboardBanner = true,
+            savedFolders = listOf("Music", "Workout"),
+            playlists = listOf(PlaylistEntity(id = "pl_1", name = "Gym Mix", createdAt = 1234L)),
+            playlistTracks = listOf(PlaylistTrackEntity(playlistId = "pl_1", taskId = "t_1", position = 0))
+        )
+        val encoded = LocalBackupManager.serializePayload(original)
+        assertTrue(encoded.contains("Gym Mix"))
+        assertTrue(encoded.contains("CRIMSON"))
+
+        val decoded = LocalBackupManager.deserializePayload(encoded)
+        assertEquals(AppThemeMode.AMOLED.name, decoded.themeMode)
+        assertEquals(AppAccentPalette.CRIMSON.name, decoded.accentPalette)
+        assertEquals("{title} ({quality})", decoded.filenameTemplate)
+        assertTrue(decoded.chargingOnlyMode)
+        assertEquals(22, decoded.quietStartHour)
+        assertEquals(1, decoded.playlists.size)
+        assertEquals("Gym Mix", decoded.playlists.first().name)
+        assertEquals(1, decoded.playlistTracks.size)
+    }
+
+    @Test
+    fun `queue scheduler quiet window wraps across midnight properly`() {
+        // Window starts at 23:00 (23, 0, 1, 2, 3, 4 are inside; 5 and 22 are outside)
+        assertTrue(QueueScheduler.isHourInsideQuietWindow(currentHour = 23, startHour = 23))
+        assertTrue(QueueScheduler.isHourInsideQuietWindow(currentHour = 2, startHour = 23))
+        assertTrue(QueueScheduler.isHourInsideQuietWindow(currentHour = 4, startHour = 23))
+        assertFalse(QueueScheduler.isHourInsideQuietWindow(currentHour = 5, startHour = 23))
+        assertFalse(QueueScheduler.isHourInsideQuietWindow(currentHour = 22, startHour = 23))
     }
 }

@@ -3,6 +3,15 @@
     <external-files-path
         name="bit_downloads"
         path="Download/" />
+    <external-files-path
+        name="bit_ringtones"
+        path="Ringtones/" />
+    <external-files-path
+        name="bit_pictures"
+        path="Pictures/" />
+    <files-path
+        name="bit_vault"
+        path="private_vault/" />
     <cache-path
         name="bit_cache"
         path="." />

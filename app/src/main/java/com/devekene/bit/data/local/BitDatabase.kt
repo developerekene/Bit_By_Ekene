@@ -6,12 +6,17 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [MediaTaskEntity::class],
-    version = 2,
+    entities = [
+        MediaTaskEntity::class,
+        PlaylistEntity::class,
+        PlaylistTrackEntity::class
+    ],
+    version = 4,
     exportSchema = false
 )
 abstract class BitDatabase : RoomDatabase() {
     abstract fun mediaTaskDao(): MediaTaskDao
+    abstract fun playlistDao(): PlaylistDao
 
     companion object {
         @Volatile

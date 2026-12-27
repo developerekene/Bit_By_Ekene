@@ -19,12 +19,14 @@ import com.devekene.bit.data.preferences.BitPreferences
 import com.devekene.bit.data.repository.MediaRepository
 import com.devekene.bit.media.ConversionRequest
 import com.devekene.bit.media.OnDeviceMediaConverter
+import com.devekene.bit.model.AudioEqPreset
 import com.devekene.bit.model.AudioQuality
 import com.devekene.bit.model.ConversionStatus
 import com.devekene.bit.model.MediaFormatType
 import com.devekene.bit.model.Mp3TagConfig
 import com.devekene.bit.model.VideoResolution
 import com.devekene.bit.util.HapticUtils
+import com.devekene.bit.util.NetworkUtils
 import com.devekene.bit.widget.BitQuickWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -233,6 +235,18 @@ class MediaConversionService : Service() {
     private suspend fun processSingleTask(taskId: String) {
         val task = repository.getTaskById(taskId) ?: return
         val prefs = preferences.getSnapshot()
+
+        // Wi-Fi Only guard for remote web links (local files always run offline)
+        if (prefs.wifiOnlyMode && NetworkUtils.isRemoteUrl(task.sourceUrl) && !NetworkUtils.isOnWifi(applicationContext)) {
+            repository.updateProgress(
+                id = task.id,
+                status = ConversionStatus.PAUSED,
+                progress = task.progress,
+                stageLabel = "Waiting for Wi-Fi connection"
+            )
+            return
+        }
+
         val format = MediaFormatType.fromString(task.format)
         val resolution = VideoResolution.fromHeight(task.targetHeight)
         val audioQuality = AudioQuality.fromBitrate(task.targetBitrateKbps)
@@ -254,9 +268,14 @@ class MediaConversionService : Service() {
                 album = task.id3Album.orEmpty(),
                 coverArtUri = task.coverArtUri,
                 normalizeAudio = task.normalizeAudio,
-                fadeInOut = task.fadeInOut
+                fadeInOut = task.fadeInOut,
+                trimSilence = task.trimSilence,
+                tempoFactor = task.tempoFactor,
+                pitchSemitones = task.pitchSemitones,
+                eqPreset = AudioEqPreset.fromString(task.eqPreset)
             ),
-            batteryFriendlyMode = prefs.batteryFriendlyMode
+            batteryFriendlyMode = prefs.batteryFriendlyMode,
+            autoRetryEnabled = prefs.autoRetryEnabled
         )
 
         try {
@@ -291,6 +310,9 @@ class MediaConversionService : Service() {
                 durationMs = output.durationMs,
                 videoWidth = output.videoWidth,
                 videoHeight = output.videoHeight,
+                videoCodec = output.videoCodec,
+                audioCodec = output.audioCodec,
+                sampleRateHz = output.sampleRateHz,
                 thumbnailPath = output.thumbnailPath
             )
 

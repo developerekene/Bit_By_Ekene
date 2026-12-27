@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -54,8 +55,10 @@ fun QueueHeaderControls(
     activeTasks: List<MediaTaskEntity>,
     batteryFriendlyMode: Boolean,
     hapticFeedbackEnabled: Boolean,
+    wifiOnlyMode: Boolean = false,
     onToggleBatteryFriendly: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleWifiOnly: (Boolean) -> Unit = {},
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     modifier: Modifier = Modifier
@@ -169,6 +172,26 @@ fun QueueHeaderControls(
                     selectedLeadingIconColor = MaterialTheme.colorScheme.primary
                 ),
                 modifier = Modifier.testTag("haptics_chip")
+            )
+
+            FilterChip(
+                selected = wifiOnlyMode,
+                onClick = { onToggleWifiOnly(!wifiOnlyMode) },
+                label = { Text("Wi-Fi Only") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                shape = CircleShape,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.testTag("wifi_only_chip")
             )
         }
     }

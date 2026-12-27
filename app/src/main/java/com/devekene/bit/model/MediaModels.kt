@@ -1,5 +1,7 @@
 package com.devekene.bit.model
 
+import kotlinx.serialization.Serializable
+
 enum class MediaFormatType(
     val extension: String,
     val mimeType: String,
@@ -111,6 +113,142 @@ enum class AudioQuality(
     }
 }
 
+enum class AudioEqPreset(
+    val label: String,
+    val description: String
+) {
+    FLAT("Flat", "Natural neutral response"),
+    VOICE_CLARITY("Voice Clarity", "Crisp speech & vocal presence"),
+    BASS_BOOST("Bass Boost", "Warm punchy low-end"),
+    TREBLE_CRISP("Crisp Air", "Bright sparkle & detail");
+
+    companion object {
+        fun fromString(value: String?): AudioEqPreset =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: FLAT
+    }
+}
+
+enum class AppThemeMode(val label: String, val subtitle: String) {
+    LIGHT("Light", "Crisp white & vibrant accent"),
+    DARK("Dark", "Deep slate & luminous accent"),
+    AMOLED("AMOLED", "Pure black for OLED displays");
+
+    companion object {
+        fun fromString(value: String?): AppThemeMode =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: LIGHT
+    }
+}
+
+enum class AppAccentPalette(
+    val label: String,
+    val previewColorHex: Long
+) {
+    PURPLE("Electric Purple", 0xFF6D28D9),
+    EMERALD("Studio Emerald", 0xFF059669),
+    CRIMSON("Pulse Crimson", 0xFFDC2626),
+    MONOCHROME("Ink Mono", 0xFF1F2937),
+    DYNAMIC("Material You", 0xFF7C3AED);
+
+    companion object {
+        fun fromString(value: String?): AppAccentPalette =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: PURPLE
+    }
+}
+
+enum class SleepTimerOption(val label: String, val minutes: Int) {
+    OFF("Off", 0),
+    MIN_15("15 min", 15),
+    MIN_30("30 min", 30),
+    MIN_60("60 min", 60),
+    END_OF_TRACK("End of Track", -1)
+}
+
+enum class AudioMergeTransition(val label: String, val description: String, val durationMs: Int) {
+    NONE("Seamless Join", "No gap between clips", 0),
+    GAP_1S("1s Pause", "Clean 1-second silence gap", 1000),
+    CROSSFADE_1_5S("1.5s Crossfade", "Smooth overlap blend", 1500)
+}
+
+@Serializable
+data class ConversionPreset(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val format: String,
+    val videoHeight: Int = 720,
+    val audioBitrateKbps: Int = 192,
+    val subfolder: String = "",
+    val normalizeAudio: Boolean = false,
+    val fadeInOut: Boolean = false,
+    val trimSilence: Boolean = false,
+    val tempoFactor: Float = 1.0f,
+    val pitchSemitones: Float = 0f,
+    val eqPreset: String = "FLAT",
+    val isBuiltIn: Boolean = false
+) {
+    val formatType: MediaFormatType get() = MediaFormatType.fromString(format)
+    val videoResolution: VideoResolution get() = VideoResolution.fromHeight(videoHeight)
+    val audioQuality: AudioQuality get() = AudioQuality.fromBitrate(audioBitrateKbps)
+    val audioEqPreset: AudioEqPreset get() = AudioEqPreset.fromString(eqPreset)
+
+    companion object {
+        val BUILT_IN: List<ConversionPreset> = listOf(
+            ConversionPreset(
+                id = "preset_podcast_voice",
+                name = "Podcast Voice",
+                subtitle = "MP3 128k • Silence Trim • Voice EQ",
+                format = MediaFormatType.MP3.name,
+                audioBitrateKbps = 128,
+                subfolder = "Podcasts",
+                normalizeAudio = true,
+                fadeInOut = true,
+                trimSilence = true,
+                eqPreset = AudioEqPreset.VOICE_CLARITY.name,
+                isBuiltIn = true
+            ),
+            ConversionPreset(
+                id = "preset_studio_audio",
+                name = "Studio Audio",
+                subtitle = "MP3 320k • High Fidelity",
+                format = MediaFormatType.MP3.name,
+                audioBitrateKbps = 320,
+                subfolder = "Music",
+                normalizeAudio = false,
+                fadeInOut = false,
+                eqPreset = AudioEqPreset.FLAT.name,
+                isBuiltIn = true
+            ),
+            ConversionPreset(
+                id = "preset_social_clip",
+                name = "Social Clip",
+                subtitle = "MP4 720p • Balanced HD",
+                format = MediaFormatType.MP4.name,
+                videoHeight = 720,
+                subfolder = "Clips",
+                isBuiltIn = true
+            ),
+            ConversionPreset(
+                id = "preset_compact_share",
+                name = "Compact Share",
+                subtitle = "MP4 480p • Fast messaging",
+                format = MediaFormatType.MP4.name,
+                videoHeight = 480,
+                subfolder = "Clips",
+                isBuiltIn = true
+            ),
+            ConversionPreset(
+                id = "preset_archival_hd",
+                name = "Archival HD",
+                subtitle = "MP4 1080p • Full crisp detail",
+                format = MediaFormatType.MP4.name,
+                videoHeight = 1080,
+                subfolder = "",
+                isBuiltIn = true
+            )
+        )
+    }
+}
+
 enum class ConversionStatus {
     QUEUED,
     PAUSED,
@@ -173,7 +311,11 @@ data class Mp3TagConfig(
     val album: String = "",
     val coverArtUri: String? = null,
     val normalizeAudio: Boolean = false,
-    val fadeInOut: Boolean = false
+    val fadeInOut: Boolean = false,
+    val trimSilence: Boolean = false,
+    val tempoFactor: Float = 1.0f,
+    val pitchSemitones: Float = 0f,
+    val eqPreset: AudioEqPreset = AudioEqPreset.FLAT
 )
 
 data class TrimConfig(
@@ -187,7 +329,10 @@ data class StorageStats(
     val mp3Bytes: Long = 0L,
     val mp4Bytes: Long = 0L,
     val mp3Count: Int = 0,
-    val mp4Count: Int = 0
+    val mp4Count: Int = 0,
+    val privateCount: Int = 0,
+    val tempCacheBytes: Long = 0L,
+    val failedCount: Int = 0
 ) {
     val totalCount: Int get() = mp3Count + mp4Count
     val mp3Fraction: Float get() = if (totalBytes > 0L) (mp3Bytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f

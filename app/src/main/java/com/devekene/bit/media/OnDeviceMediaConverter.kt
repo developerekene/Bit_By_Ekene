@@ -24,6 +24,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.devekene.bit.model.AudioEqPreset
 import com.devekene.bit.model.AudioQuality
 import com.devekene.bit.model.ConversionStatus
 import com.devekene.bit.model.MediaFormatType
@@ -80,7 +81,8 @@ data class ConversionRequest(
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
     val mp3TagConfig: Mp3TagConfig = Mp3TagConfig(),
-    val batteryFriendlyMode: Boolean = false
+    val batteryFriendlyMode: Boolean = false,
+    val autoRetryEnabled: Boolean = true
 )
 
 data class ConversionOutput(
@@ -88,6 +90,9 @@ data class ConversionOutput(
     val durationMs: Long,
     val videoWidth: Int,
     val videoHeight: Int,
+    val videoCodec: String?,
+    val audioCodec: String?,
+    val sampleRateHz: Int,
     val thumbnailPath: String?
 )
 
@@ -115,6 +120,8 @@ class OnDeviceMediaConverter(private val context: Context) {
             acquireSource(
                 sourceUrl = request.sourceUrl,
                 destFile = inputFile,
+                autoRetry = request.autoRetryEnabled,
+                onStatusMessage = { msg -> onProgress(ConversionStatus.FETCHING, 0.06f, msg) },
                 onDownloadProgress = { frac ->
                     onProgress(
                         ConversionStatus.FETCHING,
@@ -157,8 +164,12 @@ class OnDeviceMediaConverter(private val context: Context) {
                 MediaFormatType.MP3 -> {
                     val polishTag = buildList {
                         if (safeTrimStart > 0L || safeTrimEnd > 0L) add("trimmed")
+                        if (request.mp3TagConfig.trimSilence) add("silence-cut")
                         if (request.mp3TagConfig.normalizeAudio) add("normalized")
                         if (request.mp3TagConfig.fadeInOut) add("faded")
+                        if (request.mp3TagConfig.eqPreset != AudioEqPreset.FLAT) add(request.mp3TagConfig.eqPreset.label)
+                        if (abs(request.mp3TagConfig.tempoFactor - 1.0f) > 0.02f) add("${String.format(Locale.US, "%.2fx", request.mp3TagConfig.tempoFactor)}")
+                        if (abs(request.mp3TagConfig.pitchSemitones) > 0.1f) add("${if (request.mp3TagConfig.pitchSemitones > 0) "+" else ""}${request.mp3TagConfig.pitchSemitones.toInt()}st")
                     }.joinToString(", ").let { if (it.isNotEmpty()) " ($it)" else "" }
 
                     onProgress(
@@ -174,6 +185,10 @@ class OnDeviceMediaConverter(private val context: Context) {
                         trimEndMs = safeTrimEnd,
                         normalizeAudio = request.mp3TagConfig.normalizeAudio,
                         fadeInOut = request.mp3TagConfig.fadeInOut,
+                        trimSilence = request.mp3TagConfig.trimSilence,
+                        tempoFactor = request.mp3TagConfig.tempoFactor,
+                        pitchSemitones = request.mp3TagConfig.pitchSemitones,
+                        eqPreset = request.mp3TagConfig.eqPreset,
                         batteryFriendly = request.batteryFriendlyMode,
                         onEncodeProgress = { frac ->
                             onProgress(
@@ -222,6 +237,9 @@ class OnDeviceMediaConverter(private val context: Context) {
                 durationMs = if (outputMeta.durationMs > 0L) outputMeta.durationMs else sourceMeta.durationMs,
                 videoWidth = outputMeta.width,
                 videoHeight = outputMeta.height,
+                videoCodec = outputMeta.videoCodec,
+                audioCodec = outputMeta.audioCodec ?: if (request.format == MediaFormatType.MP3) "MP3 (LAME)" else "AAC",
+                sampleRateHz = outputMeta.sampleRateHz,
                 thumbnailPath = persistentThumb
             )
         } finally {
@@ -232,6 +250,8 @@ class OnDeviceMediaConverter(private val context: Context) {
     private suspend fun acquireSource(
         sourceUrl: String,
         destFile: File,
+        autoRetry: Boolean,
+        onStatusMessage: suspend (String) -> Unit,
         onDownloadProgress: suspend (Float) -> Unit
     ) {
         val uri = Uri.parse(sourceUrl)
@@ -268,7 +288,33 @@ class OnDeviceMediaConverter(private val context: Context) {
             throw IllegalArgumentException("Unsupported URL scheme: $scheme")
         }
 
-        downloadWithHtmlMediaFallback(sourceUrl, destFile, onDownloadProgress, depth = 0)
+        val maxAttempts = if (autoRetry) 3 else 1
+        var attempt = 1
+        var lastError: Throwable? = null
+        while (attempt <= maxAttempts) {
+            coroutineContext.ensureActive()
+            try {
+                if (attempt > 1) {
+                    onStatusMessage("Reconnecting (attempt $attempt/$maxAttempts)...")
+                }
+                downloadWithHtmlMediaFallback(sourceUrl, destFile, onDownloadProgress, depth = 0)
+                return
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt >= maxAttempts) throw e
+                delay(if (attempt == 1) 1500L else 3200L)
+                attempt++
+            } catch (e: IllegalStateException) {
+                if (e.cause is IOException && attempt < maxAttempts) {
+                    lastError = e
+                    delay(if (attempt == 1) 1500L else 3200L)
+                    attempt++
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: IOException("Unable to fetch remote link.")
     }
 
     private suspend fun downloadWithHtmlMediaFallback(
@@ -525,6 +571,10 @@ class OnDeviceMediaConverter(private val context: Context) {
         trimEndMs: Long,
         normalizeAudio: Boolean,
         fadeInOut: Boolean,
+        trimSilence: Boolean,
+        tempoFactor: Float,
+        pitchSemitones: Float,
+        eqPreset: AudioEqPreset,
         batteryFriendly: Boolean,
         onEncodeProgress: suspend (Float) -> Unit
     ) = withContext(Dispatchers.Default) {
@@ -593,12 +643,50 @@ class OnDeviceMediaConverter(private val context: Context) {
             var lastProgressMs = 0L
             var frameCounter = 0
 
-            // Adaptive peak tracker for single-pass soft normalization
+            // Adaptive peak tracker for single-pass soft normalization & lightweight EQ state
             var smoothedGain = 1.0f
             val fadeWindowUs = 1_500_000L
+            var lpLeft = 0f
+            var lpRight = 0f
+            var hpPrevInL = 0f
+            var hpPrevOutL = 0f
+            var hpPrevInR = 0f
+            var hpPrevOutR = 0f
+
+            // Silence trimmer state (-42 dBFS threshold ≈ 260 on 16-bit PCM)
+            val silenceThreshold = 260
+            var seenNonSilent = !trimSilence
+            val trailingSilentQueue = ArrayDeque<Pair<IntArray, IntArray>>()
+            val maxTrailingSilentFrames = 60
+
+            // Combined tempo + pitch playback rate multiplier
+            val pitchMultiplier = Math.pow(2.0, pitchSemitones.toDouble() / 12.0).toFloat()
+            val speedRate = (tempoFactor.coerceIn(0.75f, 1.50f) * pitchMultiplier).coerceIn(0.55f, 2.0f)
+            val applyRateResample = abs(speedRate - 1.0f) > 0.015f
 
             BufferedOutputStream(FileOutputStream(outputFile), 32 * 1024).use { mp3Out ->
                 var mp3Buf = ByteArray(16384)
+
+                fun encodeInt32Pair(activeFlags: LameGlobalFlags, l: IntArray, r: IntArray) {
+                    val count = l.size
+                    if (count <= 0) return
+                    val neededMp3Size = (1.25 * count + 7200).toInt()
+                    if (mp3Buf.size < neededMp3Size) {
+                        mp3Buf = ByteArray(neededMp3Size)
+                    }
+                    val encoded = lame.lame_encode_buffer_int(
+                        activeFlags,
+                        l,
+                        r,
+                        count,
+                        mp3Buf,
+                        0,
+                        mp3Buf.size
+                    )
+                    if (encoded > 0) {
+                        mp3Out.write(mp3Buf, 0, encoded)
+                    }
+                }
 
                 while (!outputDone) {
                     coroutineContext.ensureActive()
@@ -666,14 +754,28 @@ class OnDeviceMediaConverter(private val context: Context) {
                                         .asShortBuffer()
                                         .get(shortBuf)
 
+                                    var framePeak = 0
+                                    for (sample in shortBuf) {
+                                        val mag = abs(sample.toInt())
+                                        if (mag > framePeak) framePeak = mag
+                                    }
+
+                                    // Leading silence gate
+                                    if (!seenNonSilent) {
+                                        if (framePeak < silenceThreshold) {
+                                            decoder.releaseOutputBuffer(outIdx, false)
+                                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                                outputDone = true
+                                            }
+                                            continue
+                                        }
+                                        seenNonSilent = true
+                                    }
+
                                     // Compute optional dynamic normalization gain
                                     var frameGain = 1.0f
                                     if (normalizeAudio) {
-                                        var peak = 1
-                                        for (sample in shortBuf) {
-                                            val mag = abs(sample.toInt())
-                                            if (mag > peak) peak = mag
-                                        }
+                                        val peak = framePeak.coerceAtLeast(1)
                                         val desiredGain = (28_000f / peak.toFloat()).coerceIn(0.6f, 2.4f)
                                         smoothedGain = smoothedGain * 0.85f + desiredGain * 0.15f
                                         frameGain = smoothedGain
@@ -698,33 +800,94 @@ class OnDeviceMediaConverter(private val context: Context) {
                                     val right = IntArray(samplesPerChannel)
                                     if (channelCount == 1) {
                                         for (s in 0 until samplesPerChannel) {
-                                            val sample32 = applyGainToInt32(shortBuf[s], frameGain)
+                                            val raw = shortBuf[s].toFloat() / 32768f
+                                            val shaped = when (eqPreset) {
+                                                AudioEqPreset.FLAT -> raw
+                                                AudioEqPreset.BASS_BOOST -> {
+                                                    lpLeft += 0.08f * (raw - lpLeft)
+                                                    raw + lpLeft * 0.45f
+                                                }
+                                                AudioEqPreset.VOICE_CLARITY -> {
+                                                    hpPrevOutL = 0.92f * (hpPrevOutL + raw - hpPrevInL)
+                                                    hpPrevInL = raw
+                                                    lpLeft += 0.35f * (hpPrevOutL - lpLeft)
+                                                    raw * 0.65f + lpLeft * 0.55f
+                                                }
+                                                AudioEqPreset.TREBLE_CRISP -> {
+                                                    hpPrevOutL = 0.80f * (hpPrevOutL + raw - hpPrevInL)
+                                                    hpPrevInL = raw
+                                                    raw + hpPrevOutL * 0.32f
+                                                }
+                                            }
+                                            val sample32 = applyFloatGainToInt32(shaped, frameGain)
                                             left[s] = sample32
                                             right[s] = sample32
                                         }
                                     } else {
                                         for (s in 0 until samplesPerChannel) {
-                                            left[s] = applyGainToInt32(shortBuf[s * 2], frameGain)
-                                            right[s] = applyGainToInt32(shortBuf[s * 2 + 1], frameGain)
+                                            val rawL = shortBuf[s * 2].toFloat() / 32768f
+                                            val rawR = shortBuf[s * 2 + 1].toFloat() / 32768f
+                                            val shapedL = when (eqPreset) {
+                                                AudioEqPreset.FLAT -> rawL
+                                                AudioEqPreset.BASS_BOOST -> {
+                                                    lpLeft += 0.08f * (rawL - lpLeft)
+                                                    rawL + lpLeft * 0.45f
+                                                }
+                                                AudioEqPreset.VOICE_CLARITY -> {
+                                                    hpPrevOutL = 0.92f * (hpPrevOutL + rawL - hpPrevInL)
+                                                    hpPrevInL = rawL
+                                                    lpLeft += 0.35f * (hpPrevOutL - lpLeft)
+                                                    rawL * 0.65f + lpLeft * 0.55f
+                                                }
+                                                AudioEqPreset.TREBLE_CRISP -> {
+                                                    hpPrevOutL = 0.80f * (hpPrevOutL + rawL - hpPrevInL)
+                                                    hpPrevInL = rawL
+                                                    rawL + hpPrevOutL * 0.32f
+                                                }
+                                            }
+                                            val shapedR = when (eqPreset) {
+                                                AudioEqPreset.FLAT -> rawR
+                                                AudioEqPreset.BASS_BOOST -> {
+                                                    lpRight += 0.08f * (rawR - lpRight)
+                                                    rawR + lpRight * 0.45f
+                                                }
+                                                AudioEqPreset.VOICE_CLARITY -> {
+                                                    hpPrevOutR = 0.92f * (hpPrevOutR + rawR - hpPrevInR)
+                                                    hpPrevInR = rawR
+                                                    lpRight += 0.35f * (hpPrevOutR - lpRight)
+                                                    rawR * 0.65f + lpRight * 0.55f
+                                                }
+                                                AudioEqPreset.TREBLE_CRISP -> {
+                                                    hpPrevOutR = 0.80f * (hpPrevOutR + rawR - hpPrevInR)
+                                                    hpPrevInR = rawR
+                                                    rawR + hpPrevOutR * 0.32f
+                                                }
+                                            }
+                                            left[s] = applyFloatGainToInt32(shapedL, frameGain)
+                                            right[s] = applyFloatGainToInt32(shapedR, frameGain)
                                         }
                                     }
 
-                                    val neededMp3Size = (1.25 * samplesPerChannel + 7200).toInt()
-                                    if (mp3Buf.size < neededMp3Size) {
-                                        mp3Buf = ByteArray(neededMp3Size)
+                                    // Optional pitch/tempo linear resampling
+                                    val (finalL, finalR) = if (applyRateResample) {
+                                        resampleInt32Stereo(left, right, speedRate)
+                                    } else {
+                                        left to right
                                     }
 
-                                    val encoded = lame.lame_encode_buffer_int(
-                                        activeFlags,
-                                        left,
-                                        right,
-                                        samplesPerChannel,
-                                        mp3Buf,
-                                        0,
-                                        mp3Buf.size
-                                    )
-                                    if (encoded > 0) {
-                                        mp3Out.write(mp3Buf, 0, encoded)
+                                    // Trailing silence buffering when trimSilence is enabled
+                                    if (trimSilence && framePeak < silenceThreshold) {
+                                        trailingSilentQueue.addLast(finalL to finalR)
+                                        if (trailingSilentQueue.size > maxTrailingSilentFrames) {
+                                            val oldest = trailingSilentQueue.removeFirst()
+                                            encodeInt32Pair(activeFlags, oldest.first, oldest.second)
+                                        }
+                                    } else {
+                                        while (trailingSilentQueue.isNotEmpty()) {
+                                            val buffered = trailingSilentQueue.removeFirst()
+                                            encodeInt32Pair(activeFlags, buffered.first, buffered.second)
+                                        }
+                                        encodeInt32Pair(activeFlags, finalL, finalR)
                                     }
                                 }
 
@@ -754,6 +917,8 @@ class OnDeviceMediaConverter(private val context: Context) {
                     }
                 }
 
+                // Drop trailing buffered silence if trimSilence was enabled; flush LAME encoder
+                trailingSilentQueue.clear()
                 lameFlags?.let { activeFlags ->
                     val flushed = lame.lame_encode_flush(activeFlags, mp3Buf, 0, mp3Buf.size)
                     if (flushed > 0) {
@@ -771,10 +936,29 @@ class OnDeviceMediaConverter(private val context: Context) {
         }
     }
 
-    private fun applyGainToInt32(sample: Short, gain: Float): Int {
-        if (gain == 1.0f) return sample.toInt() shl 16
-        val normalized = (sample.toFloat() / 32768f) * gain
-        val limited = if (abs(normalized) > 0.95f) tanh(normalized.toDouble()).toFloat() else normalized
+    private fun resampleInt32Stereo(left: IntArray, right: IntArray, rate: Float): Pair<IntArray, IntArray> {
+        val outLen = (left.size / rate).toInt().coerceAtLeast(1)
+        val outL = IntArray(outLen)
+        val outR = IntArray(outLen)
+        val last = left.lastIndex
+        for (i in 0 until outLen) {
+            val pos = i * rate
+            val idx0 = pos.toInt().coerceIn(0, last)
+            val idx1 = (idx0 + 1).coerceAtMost(last)
+            val frac = pos - idx0
+            val l0 = (left[idx0] shr 16).toFloat()
+            val l1 = (left[idx1] shr 16).toFloat()
+            val r0 = (right[idx0] shr 16).toFloat()
+            val r1 = (right[idx1] shr 16).toFloat()
+            outL[i] = (l0 + (l1 - l0) * frac).toInt().coerceIn(-32768, 32767) shl 16
+            outR[i] = (r0 + (r1 - r0) * frac).toInt().coerceIn(-32768, 32767) shl 16
+        }
+        return outL to outR
+    }
+
+    private fun applyFloatGainToInt32(sampleNormalized: Float, gain: Float): Int {
+        val scaled = sampleNormalized * gain
+        val limited = if (abs(scaled) > 0.95f) tanh(scaled.toDouble()).toFloat() else scaled
         val clamped = (limited * 32767f).toInt().coerceIn(-32768, 32767)
         return clamped shl 16
     }
@@ -841,21 +1025,62 @@ class OnDeviceMediaConverter(private val context: Context) {
         }
     }
 
-    private data class BasicMeta(val durationMs: Long, val width: Int, val height: Int)
+    private data class BasicMeta(
+        val durationMs: Long,
+        val width: Int,
+        val height: Int,
+        val videoCodec: String? = null,
+        val audioCodec: String? = null,
+        val sampleRateHz: Int = 0
+    )
 
     private fun extractBasicMeta(file: File): BasicMeta {
         val retriever = MediaMetadataRetriever()
+        val extractor = MediaExtractor()
         return try {
             retriever.setDataSource(file.absolutePath)
             val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            BasicMeta(dur, w, h)
+
+            var vCodec: String? = null
+            var aCodec: String? = null
+            var sampleRate = 0
+            runCatching {
+                extractor.setDataSource(file.absolutePath)
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("video/") && vCodec == null) {
+                        vCodec = friendlyCodecName(mime)
+                    } else if (mime.startsWith("audio/") && aCodec == null) {
+                        aCodec = friendlyCodecName(mime)
+                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                    }
+                }
+            }
+            BasicMeta(dur, w, h, vCodec, aCodec, sampleRate)
         } catch (_: Throwable) {
             BasicMeta(0L, 0, 0)
         } finally {
             runCatching { retriever.release() }
+            runCatching { extractor.release() }
         }
+    }
+
+    private fun friendlyCodecName(mime: String): String = when (mime.lowercase(Locale.ROOT)) {
+        "video/avc" -> "H.264 / AVC"
+        "video/hevc" -> "H.265 / HEVC"
+        "video/x-vnd.on2.vp9" -> "VP9"
+        "video/av01" -> "AV1"
+        "audio/mpeg" -> "MP3 (MPEG Layer III)"
+        "audio/mp4a-latm" -> "AAC-LC"
+        "audio/opus" -> "Opus"
+        "audio/vorbis" -> "Vorbis"
+        "audio/flac" -> "FLAC"
+        else -> mime.substringAfter('/').uppercase(Locale.ROOT)
     }
 
     private fun queryLocalSize(uri: Uri): Long {

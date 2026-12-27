@@ -26,6 +26,15 @@ interface MediaTaskDao {
     @Query("SELECT * FROM media_tasks WHERE id = :id LIMIT 1")
     suspend fun getTaskById(id: String): MediaTaskEntity?
 
+    @Query("SELECT * FROM media_tasks WHERE status = 'COMPLETED' AND isPrivate = 0 ORDER BY completedAt DESC, createdAt DESC LIMIT 1")
+    suspend fun getLatestPublicCompletedTask(): MediaTaskEntity?
+
+    @Query("SELECT * FROM media_tasks ORDER BY createdAt DESC")
+    suspend fun getAllTasksOnce(): List<MediaTaskEntity>
+
+    @Query("SELECT * FROM media_tasks WHERE status = 'COMPLETED' AND sourceUrl IN (:urls)")
+    suspend fun findCompletedBySourceUrls(urls: List<String>): List<MediaTaskEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTask(task: MediaTaskEntity)
 
@@ -45,6 +54,19 @@ interface MediaTaskDao {
     @Query("UPDATE media_tasks SET queueOrder = :queueOrder WHERE id = :id")
     suspend fun updateQueueOrder(id: String, queueOrder: Long)
 
+    @Query("UPDATE media_tasks SET subfolder = :subfolder WHERE id IN (:ids)")
+    suspend fun updateSubfolderForIds(ids: List<String>, subfolder: String)
+
+    @Query(
+        "UPDATE media_tasks SET isPrivate = :isPrivate, outputUri = :outputUri, displayLocation = :displayLocation WHERE id = :id"
+    )
+    suspend fun updatePrivacyLocation(
+        id: String,
+        isPrivate: Boolean,
+        outputUri: String,
+        displayLocation: String
+    )
+
     @Query(
         "UPDATE media_tasks SET status = 'PAUSED', stageLabel = 'Paused' WHERE status = 'QUEUED'"
     )
@@ -56,9 +78,15 @@ interface MediaTaskDao {
     suspend fun resumeAllPaused()
 
     @Query(
+        "UPDATE media_tasks SET status = 'QUEUED', progress = 0.02, stageLabel = 'Retrying conversion...', errorMessage = NULL WHERE status IN ('FAILED', 'CANCELLED')"
+    )
+    suspend fun retryAllFailed()
+
+    @Query(
         "UPDATE media_tasks SET status = :status, progress = 1.0, stageLabel = :stageLabel, " +
             "outputUri = :outputUri, displayLocation = :displayLocation, fileSizeBytes = :fileSizeBytes, " +
             "durationMs = :durationMs, videoWidth = :videoWidth, videoHeight = :videoHeight, " +
+            "videoCodec = :videoCodec, audioCodec = :audioCodec, sampleRateHz = :sampleRateHz, " +
             "thumbnailPath = COALESCE(:thumbnailPath, thumbnailPath), completedAt = :completedAt, errorMessage = NULL WHERE id = :id"
     )
     suspend fun markCompleted(
@@ -71,6 +99,9 @@ interface MediaTaskDao {
         durationMs: Long,
         videoWidth: Int,
         videoHeight: Int,
+        videoCodec: String?,
+        audioCodec: String?,
+        sampleRateHz: Int,
         thumbnailPath: String?,
         completedAt: Long
     )

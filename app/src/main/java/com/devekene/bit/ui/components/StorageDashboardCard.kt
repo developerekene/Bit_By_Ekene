@@ -13,33 +13,37 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.devekene.bit.model.StorageStats
-import com.devekene.bit.ui.theme.BitPurple
-import com.devekene.bit.ui.theme.BitPurpleBright
-import com.devekene.bit.ui.theme.BitPurpleContainer
-import com.devekene.bit.ui.theme.BitPurpleContainerStrong
 
 @Composable
 fun StorageDashboardCard(
     stats: StorageStats,
+    onCleanCache: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val cacheLabel = Formatter.formatShortFileSize(context, stats.tempCacheBytes)
 
     Surface(
         modifier = modifier
@@ -77,7 +81,7 @@ fun StorageDashboardCard(
 
                 Surface(
                     shape = CircleShape,
-                    color = BitPurpleContainer
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
                         text = "${Formatter.formatShortFileSize(context, stats.totalBytes)} • ${stats.totalCount} files",
@@ -95,7 +99,7 @@ fun StorageDashboardCard(
                     .fillMaxWidth()
                     .height(10.dp)
                     .clip(CircleShape)
-                    .background(BitPurpleContainer)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
             ) {
                 if (stats.totalBytes > 0L) {
                     Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
@@ -104,7 +108,7 @@ fun StorageDashboardCard(
                                 modifier = Modifier
                                     .weight(stats.mp4Fraction.coerceAtLeast(0.02f))
                                     .fillMaxHeight()
-                                    .background(BitPurple)
+                                    .background(MaterialTheme.colorScheme.primary)
                             )
                         }
                         if (stats.mp3Fraction > 0f) {
@@ -112,7 +116,7 @@ fun StorageDashboardCard(
                                 modifier = Modifier
                                     .weight(stats.mp3Fraction.coerceAtLeast(0.02f))
                                     .fillMaxHeight()
-                                    .background(BitPurpleBright.copy(alpha = 0.55f))
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
                             )
                         }
                     }
@@ -124,15 +128,58 @@ fun StorageDashboardCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 LegendItem(
-                    color = BitPurple,
+                    color = MaterialTheme.colorScheme.primary,
                     label = "MP4 Video (${stats.mp4Count})",
                     sizeText = Formatter.formatShortFileSize(context, stats.mp4Bytes)
                 )
                 LegendItem(
-                    color = BitPurpleContainerStrong,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
                     label = "MP3 Audio (${stats.mp3Count})",
                     sizeText = Formatter.formatShortFileSize(context, stats.mp3Bytes)
                 )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Cache & Failed Jobs Cleaner Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Temp cache: $cacheLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (stats.failedCount > 0) {
+                            "${stats.failedCount} failed/cancelled job(s) ready to clear"
+                        } else if (stats.privateCount > 0) {
+                            "${stats.privateCount} item(s) protected in Private Vault"
+                        } else {
+                            "Storage healthy • 100% local"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                TextButton(
+                    onClick = onCleanCache,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("clean_cache_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CleaningServices,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Clean Cache")
+                }
             }
         }
     }
@@ -140,7 +187,7 @@ fun StorageDashboardCard(
 
 @Composable
 private fun LegendItem(
-    color: androidx.compose.ui.graphics.Color,
+    color: Color,
     label: String,
     sizeText: String
 ) {
